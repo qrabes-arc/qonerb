@@ -28,7 +28,6 @@ async function fetchApi(url, options = {}) {
   });
 
   const rawText = await response.text();
-
   let result;
 
   try {
@@ -104,6 +103,7 @@ function personMatches(counterparty, email) {
 
 export default function App() {
   const recognitionRef = useRef(null);
+  const homeMicPendingRef = useRef(false);
 
   // Authentication
   const [authStatus, setAuthStatus] = useState("checking");
@@ -140,7 +140,7 @@ export default function App() {
   const [repaymentsByDebt, setRepaymentsByDebt] = useState({});
   const [repaymentLoadingId, setRepaymentLoadingId] = useState("");
 
-  // Old customer ledger (preserved)
+  // Old customer ledger
   const [customers, setCustomers] = useState([]);
   const [selectedLedger, setSelectedLedger] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -155,7 +155,7 @@ export default function App() {
   const [connectionError, setConnectionError] = useState("");
   const [connectionMessage, setConnectionMessage] = useState("");
 
-  // Check existing login session.
+  // Check existing login session
   useEffect(() => {
     async function checkSession() {
       try {
@@ -177,7 +177,20 @@ export default function App() {
     checkSession();
   }, []);
 
-  // Load the data needed by the current page.
+  // Automatically start microphone when opened from Home
+  useEffect(() => {
+    if (view !== "assistant" || !homeMicPendingRef.current) return;
+
+    homeMicPendingRef.current = false;
+
+    const timer = window.setTimeout(() => {
+      startListening("command");
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [view]);
+
+  // Load page data
   useEffect(() => {
     if (authStatus !== "user") return;
 
@@ -416,6 +429,7 @@ export default function App() {
       setConnectionMessage(
         result.message || "Connection request send ho gayi."
       );
+
       setConnectionEmail("");
       await loadConnections();
     } catch (err) {
@@ -720,7 +734,7 @@ Return the same required JSON structure.
     processCorrection(correctionText);
   }
 
-  // Match AI counterparty with accepted connections.
+  // Match AI counterparty with accepted connections
   const matchedConnections = acceptedConnections.filter((connection) =>
     personMatches(commandResult?.counterparty, connection.otherUser)
   );
@@ -753,7 +767,7 @@ Return the same required JSON structure.
     return false;
   });
 
-  // Save only after explicit confirmation.
+  // Save only after explicit confirmation
   async function handleConfirm() {
     if (authStatus !== "user") {
       setError("Transaction save karne ke liye login zaroori hai.");
@@ -838,14 +852,12 @@ Return the same required JSON structure.
 
     try {
       const amountPaise = toPaise(amount);
-
       let result;
 
       if (operation === "create_debt") {
-        const connection =
-          acceptedConnections.find(
-            (item) => item.id === selectedConnectionId
-          );
+        const connection = acceptedConnections.find(
+          (item) => item.id === selectedConnectionId
+        );
 
         result = await createConnectedDebt({
           connectionId: connection.id,
@@ -879,7 +891,6 @@ Return the same required JSON structure.
       });
 
       setPhase("saved");
-
       await loadDebts();
 
       speak(
@@ -940,35 +951,56 @@ Return the same required JSON structure.
   function TopBar({ showMenu = false }) {
     return (
       <header className="assistant-header">
-        <div className="brand">
-          <span className="brand-name">Dukaan AI</span>
-        </div>
-
         {showMenu && (
-          <div className="header-actions">
-            <span className="header-status">
-              <span className="status-dot"></span>
-              {authStatus === "guest" ? "Guest" : "Online"}
-            </span>
-
+          <>
             <button
               className={`menu-toggle ${menuOpen ? "menu-active" : ""}`}
               type="button"
               onClick={() => setMenuOpen((previous) => !previous)}
-              aria-label="Toggle navigation menu"
+              aria-label="Open menu"
               aria-expanded={menuOpen}
             >
               <span></span>
               <span></span>
-              <span></span>
             </button>
-          </div>
+
+            <div className="header-actions">
+              <button
+                className="header-icon-button"
+                type="button"
+                aria-label="Notifications"
+                onClick={() => {
+                  if (authStatus === "user") {
+                    navigateTo("connections");
+                  } else {
+                    openAuth("login");
+                  }
+                }}
+              >
+                <span className="header-notification-icon">♧</span>
+
+                {(pendingIncomingDebts.length > 0 ||
+                  incomingConnections.length > 0) && (
+                  <span className="notification-dot"></span>
+                )}
+              </button>
+
+              <button
+                className="profile-button"
+                type="button"
+                aria-label="Profile"
+                onClick={() => setMenuOpen((previous) => !previous)}
+              >
+                {user?.email?.charAt(0).toUpperCase() || "G"}
+              </button>
+            </div>
+          </>
         )}
       </header>
     );
   }
 
-  // Sidebar navigation
+  // Sidebar
   function NavigationMenu() {
     if (!menuOpen) return null;
 
@@ -1004,17 +1036,20 @@ Return the same required JSON structure.
             </button>
           </div>
 
-          <p className="sidebar-label">MAIN MENU</p>
+          <p className="sidebar-label">MENU</p>
 
           {link("home", "Home", "⌂")}
+          {link("assistant", "Assistant", "🎙")}
           {link("borrowed", "Udhaar Liya", "↓")}
           {link("lent", "Udhaar Diya", "↑")}
-          {authStatus === "user" && link("connections", "Connections", "⇄")}
-          {link("assistant", "Voice Assistant", "🎙")}
+
+          {authStatus === "user" &&
+            link("connections", "People", "⇄")}
 
           {authStatus === "user" && (
             <>
               <p className="sidebar-label">OLD RECORDS</p>
+
               <button
                 className={`sidebar-link ${view === "customers" ? "active" : ""}`}
                 type="button"
@@ -1033,6 +1068,7 @@ Return the same required JSON structure.
                   <span className="account-avatar">
                     {user?.email?.charAt(0).toUpperCase() || "U"}
                   </span>
+
                   <span className="account-email">
                     {user?.email || "Your account"}
                   </span>
@@ -1103,165 +1139,108 @@ Return the same required JSON structure.
             </div>
           </div>
 
-          {authStatus === "choice" ? (
-            <>
-              <h1>Namaste! 👋</h1>
-              <p className="assistant-subtitle">
-                Aapka personal udhaar aur hisaab assistant.
-              </p>
+          <h1>
+            {authMode === "signup"
+              ? "Create your account"
+              : "Welcome back"}
+          </h1>
 
-              <section className="assistant-popup">
-                <div className="popup-heading">
-                  Dukaan AI mein aapka swagat hai
-                </div>
+          <p className="assistant-subtitle">
+            {authMode === "signup"
+              ? "Apna Dukaan AI account banayein."
+              : "Apne account mein login karein."}
+          </p>
 
-                <p className="understanding-text">
-                  Apna khata manage karein, udhaar record karein aur
-                  doosre users se connect karein.
+          <section className="assistant-popup">
+            <div className="popup-heading">
+              {authMode === "signup" ? "Sign up" : "Login"}
+            </div>
+
+            <form onSubmit={handleAuthSubmit}>
+              <input
+                className="compact-input"
+                type="email"
+                value={authEmail}
+                onChange={(event) => setAuthEmail(event.target.value)}
+                placeholder="Email address"
+                autoComplete="email"
+                required
+              />
+
+              <input
+                className="compact-input"
+                type="password"
+                value={authPassword}
+                onChange={(event) => setAuthPassword(event.target.value)}
+                placeholder="Password"
+                autoComplete={
+                  authMode === "signup" ? "new-password" : "current-password"
+                }
+                minLength={8}
+                maxLength={128}
+                required
+              />
+
+              {authMode === "signup" && (
+                <input
+                  className="compact-input"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Confirm password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
+                  required
+                />
+              )}
+
+              {authError && (
+                <p className="assistant-error" role="alert">
+                  {authError}
                 </p>
+              )}
 
-                <div className="popup-actions">
-                  <button
-                    className="popup-primary"
-                    type="button"
-                    onClick={() => openAuth("login")}
-                  >
-                    Login
-                  </button>
+              <button
+                className="popup-primary"
+                type="submit"
+                disabled={authLoading}
+              >
+                {authLoading
+                  ? "Please wait..."
+                  : authMode === "signup"
+                    ? "Create account"
+                    : "Login"}
+              </button>
+            </form>
 
-                  <button
-                    className="popup-secondary"
-                    type="button"
-                    onClick={() => openAuth("signup")}
-                  >
-                    Create account
-                  </button>
-                </div>
+            <div className="popup-divider">
+              <span>or</span>
+            </div>
 
-                <div className="popup-divider">
-                  <span>ya</span>
-                </div>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() =>
+                openAuth(authMode === "signup" ? "login" : "signup")
+              }
+            >
+              {authMode === "signup"
+                ? "Already have an account? Login"
+                : "New to Dukaan? Create account"}
+            </button>
 
-                <button
-                  className="popup-mic"
-                  type="button"
-                  onClick={continueAsGuest}
-                >
-                  Continue as Guest
-                </button>
-
-                <p className="privacy-note">
-                  Guest mode mein AI try kar sakte hain.
-                  Commands database mein save nahi honge.
-                </p>
-              </section>
-            </>
-          ) : (
-            <>
-              <h1>
-                {authMode === "signup"
-                  ? "Create your account"
-                  : "Welcome back"}
-              </h1>
-
-              <p className="assistant-subtitle">
-                {authMode === "signup"
-                  ? "Apna Dukaan AI account banayein."
-                  : "Apne account mein login karein."}
-              </p>
-
-              <section className="assistant-popup">
-                <div className="popup-heading">
-                  {authMode === "signup" ? "Sign up" : "Login"}
-                </div>
-
-                <form onSubmit={handleAuthSubmit}>
-                  <input
-                    className="compact-input"
-                    type="email"
-                    value={authEmail}
-                    onChange={(event) => setAuthEmail(event.target.value)}
-                    placeholder="Email address"
-                    autoComplete="email"
-                    required
-                  />
-
-                  <input
-                    className="compact-input"
-                    type="password"
-                    value={authPassword}
-                    onChange={(event) => setAuthPassword(event.target.value)}
-                    placeholder="Password"
-                    autoComplete={
-                      authMode === "signup" ? "new-password" : "current-password"
-                    }
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-
-                  {authMode === "signup" && (
-                    <input
-                      className="compact-input"
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(event) => setConfirmPassword(event.target.value)}
-                      placeholder="Confirm password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      maxLength={128}
-                      required
-                    />
-                  )}
-
-                  {authError && (
-                    <p className="assistant-error" role="alert">
-                      {authError}
-                    </p>
-                  )}
-
-                  <button
-                    className="popup-primary"
-                    type="submit"
-                    disabled={authLoading}
-                  >
-                    {authLoading
-                      ? "Please wait..."
-                      : authMode === "signup"
-                        ? "Create account"
-                        : "Login"}
-                  </button>
-                </form>
-
-                <div className="popup-divider">
-                  <span>or</span>
-                </div>
-
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={() =>
-                    openAuth(authMode === "signup" ? "login" : "signup")
-                  }
-                >
-                  {authMode === "signup"
-                    ? "Already have an account? Login"
-                    : "New to Dukaan? Create account"}
-                </button>
-
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={() => {
-                    setAuthStatus("choice");
-                    setAuthError("");
-                  }}
-                >
-                  ← Back
-                </button>
-              </section>
-            </>
-          )}
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => {
+                setAuthStatus("choice");
+                setAuthError("");
+              }}
+            >
+              ← Back
+            </button>
+          </section>
 
           <p className="privacy-note">
             Dukaan AI · Your Personal Khata Assistant
@@ -1273,73 +1252,144 @@ Return the same required JSON structure.
 
   // Home dashboard
   function HomePage() {
-    return (
-      <section className="dashboard-main">
-        <div className="dashboard-welcome">
-          <div>
-            <p className="dashboard-eyebrow">YOUR PERSONAL KHATA</p>
-            <h1>Namaste! 👋</h1>
-            <p>Apna udhaar aur hisaab ek jagah manage karein.</p>
-          </div>
-          <div className="dashboard-avatar">
-            {user?.email?.charAt(0).toUpperCase() || "G"}
-          </div>
-        </div>
+    const recentActivity = [...confirmedDebts]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() -
+          new Date(a.createdAt || 0).getTime()
+      )
+      .slice(0, 4);
 
+    return (
+      <section className="dashboard-main home-dashboard">
         {debtError && (
-          <p className="assistant-error" role="alert">{debtError}</p>
+          <p className="assistant-error" role="alert">
+            {debtError}
+          </p>
         )}
 
-        <div className="dashboard-summary">
+        {/* AI Assistant */}
+        <section className="home-ai-section">
+          <div className="home-ai-orb">
+            <div className="home-ai-orb-inner">
+              <span className="home-mic-symbol">🎙</span>
+            </div>
+          </div>
+
+          <h1>Talk to Dukaan AI</h1>
+          <p>Apna hisaab bolkar manage karein.</p>
+
           <button
-            className="summary-card borrowed-card"
+            className="home-mic-button"
             type="button"
-            onClick={() => navigateTo("borrowed")}
+            onClick={() => {
+              homeMicPendingRef.current = true;
+              navigateTo("assistant");
+            }}
           >
-            <span className="summary-icon">↓</span>
-            <span className="summary-label">Udhaar Liya</span>
-            <strong>
-              {debtLoading ? "..." : `₹${formatMoney(totalBorrowed / 100)}`}
-            </strong>
-            <small>Jo aapko chukana hai</small>
-            <span className="summary-link">View details →</span>
+            <span>🎙</span>
+            Start speaking
           </button>
 
           <button
-            className="summary-card lent-card"
+            className="home-text-link"
             type="button"
-            onClick={() => navigateTo("lent")}
+            onClick={() => navigateTo("assistant")}
           >
-            <span className="summary-icon">↑</span>
-            <span className="summary-label">Udhaar Diya</span>
-            <strong>
-              {debtLoading ? "..." : `₹${formatMoney(totalLent / 100)}`}
-            </strong>
-            <small>Jo aapko wapas milna hai</small>
-            <span className="summary-link">View details →</span>
+            Type a command instead
           </button>
-        </div>
+        </section>
 
+        {/* Money overview */}
+        <section className="home-money-section">
+          <div className="home-section-heading">
+            <div>
+              <h2>Money Overview</h2>
+              <p>Your current outstanding balance</p>
+            </div>
+
+            <button
+              className="home-view-all"
+              type="button"
+              onClick={() => navigateTo("borrowed")}
+            >
+              View all
+            </button>
+          </div>
+
+          <div className="home-money-grid">
+            <button
+              className="home-money-card home-borrowed-card"
+              type="button"
+              onClick={() => navigateTo("borrowed")}
+            >
+              <div className="money-card-top">
+                <span className="money-card-icon">↓</span>
+                <span className="money-card-arrow">↗</span>
+              </div>
+
+              <span className="money-card-label">You borrowed</span>
+
+              <strong>
+                {debtLoading
+                  ? "..."
+                  : `₹${formatMoney(totalBorrowed / 100)}`}
+              </strong>
+
+              <small>Amount you need to pay</small>
+            </button>
+
+            <button
+              className="home-money-card home-lent-card"
+              type="button"
+              onClick={() => navigateTo("lent")}
+            >
+              <div className="money-card-top">
+                <span className="money-card-icon">↑</span>
+                <span className="money-card-arrow">↗</span>
+              </div>
+
+              <span className="money-card-label">You lent</span>
+
+              <strong>
+                {debtLoading
+                  ? "..."
+                  : `₹${formatMoney(totalLent / 100)}`}
+              </strong>
+
+              <small>Amount others need to pay</small>
+            </button>
+          </div>
+        </section>
+
+        {/* Pending requests */}
         {pendingIncomingDebts.length > 0 && (
           <section className="dashboard-section">
-            <div className="dashboard-section-heading">
+            <div className="home-section-heading">
               <div>
-                <h2>Pending udhaar requests</h2>
-                <p>In requests par aapka response zaroori hai.</p>
+                <h2>Pending requests</h2>
+                <p>Review these transactions</p>
               </div>
-              <strong>{pendingIncomingDebts.length}</strong>
+
+              <span className="home-count">
+                {pendingIncomingDebts.length}
+              </span>
             </div>
 
             {pendingIncomingDebts.map((debt) => (
               <article className="connection-card" key={debt.id}>
                 <div className="connection-person">
                   <strong>{debt.otherUser}</strong>
+
                   <span>
                     {debt.direction === "borrowed"
                       ? "Aapse udhaar liya bataya gaya hai"
                       : "Aapko udhaar diya bataya gaya hai"}
                   </span>
-                  <small>₹{formatMoney(debt.principalPaise / 100)}</small>
+
+                  <small>
+                    ₹{formatMoney(debt.principalPaise / 100)}
+                  </small>
                 </div>
 
                 <div className="connection-buttons">
@@ -1366,57 +1416,155 @@ Return the same required JSON structure.
           </section>
         )}
 
-        <section className="dashboard-section">
-          <div className="dashboard-section-heading">
+        {/* Recent activity */}
+        <section className="home-activity-section">
+          <div className="home-section-heading">
             <div>
-              <h2>Quick actions</h2>
-              <p>Apne hisaab ko aasani se manage karein.</p>
+              <h2>Recent Activity</h2>
+              <p>Your latest confirmed transactions</p>
             </div>
-          </div>
-
-          <div className="quick-actions">
-            <button
-              className="quick-action-card"
-              type="button"
-              onClick={() => navigateTo("assistant")}
-            >
-              <span className="quick-action-icon">🎙️</span>
-              <strong>Voice Assistant</strong>
-              <small>Bolkar entry karein</small>
-            </button>
 
             <button
-              className="quick-action-card"
+              className="home-view-all"
               type="button"
-              onClick={() => navigateTo("connections")}
+              onClick={() => navigateTo("borrowed")}
             >
-              <span className="quick-action-icon">⇄</span>
-              <strong>Connections</strong>
-              <small>Users se connect karein</small>
+              View all
             </button>
           </div>
-        </section>
 
-        <section className="dashboard-assistant-banner">
-          <div className="banner-orb">✦</div>
-          <div className="banner-copy">
-            <span>DUKAAN AI</span>
-            <h2>Aaj ka hisaab bolkar batayein</h2>
-            <p>Apni natural language mein baat karein.</p>
-          </div>
-          <button
-            className="banner-button"
-            type="button"
-            onClick={() => navigateTo("assistant")}
-          >
-            Start talking →
-          </button>
-        </section>
+          {debtLoading ? (
+            <div className="home-activity-empty">
+              <div className="thinking-loader"></div>
+              <p>Loading activity...</p>
+            </div>
+          ) : recentActivity.length === 0 ? (
+            <div className="home-activity-empty">
+              <span className="activity-empty-icon">↗</span>
+              <strong>No activity yet</strong>
+              <p>Your confirmed transactions will appear here.</p>
 
-        <p className="privacy-note">
-          Logged in as {user?.email}
-        </p>
+              <button
+                className="home-text-link"
+                type="button"
+                onClick={() => navigateTo("assistant")}
+              >
+                Create your first entry
+              </button>
+            </div>
+          ) : (
+            <div className="home-activity-list">
+              {recentActivity.map((debt) => {
+                const isBorrowed = debt.direction === "borrowed";
+
+                return (
+                  <article className="home-activity-item" key={debt.id}>
+                    <div
+                      className={`activity-icon ${
+                        isBorrowed ? "activity-down" : "activity-up"
+                      }`}
+                    >
+                      {isBorrowed ? "↓" : "↑"}
+                    </div>
+
+                    <div className="activity-details">
+                      <strong>{debt.otherUser}</strong>
+
+                      <span>
+                        {isBorrowed ? "Udhaar borrowed" : "Udhaar lent"}
+                      </span>
+
+                      <small>{formatDate(debt.createdAt)}</small>
+                    </div>
+
+                    <strong className="activity-amount">
+                      {isBorrowed ? "−" : "+"}₹
+                      {formatMoney(debt.principalPaise / 100)}
+                    </strong>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </section>
+    );
+  }
+
+  // Bottom navigation
+  function BottomNavigation() {
+    const items = [
+      {
+        page: "home",
+        label: "Home",
+        icon: "⌂"
+      },
+      {
+        page: "assistant",
+        label: "Assistant",
+        icon: "🎙"
+      },
+      {
+        page: "borrowed",
+        label: "Khata",
+        icon: "▤"
+      },
+      {
+        page: "connections",
+        label: "People",
+        icon: "♧"
+      },
+      {
+        page: "more",
+        label: "More",
+        icon: "•••"
+      }
+    ];
+
+    return (
+      <nav className="bottom-navigation">
+        {items.map((item) => {
+          const active =
+            item.page === "more"
+              ? menuOpen
+              : view === item.page ||
+                (item.page === "borrowed" && view === "lent") ||
+                (item.page === "connections" && view === "customers");
+
+          return (
+            <button
+              key={item.page}
+              className={`bottom-nav-item ${active ? "active" : ""}`}
+              type="button"
+              onClick={() => {
+                if (item.page === "more") {
+                  setMenuOpen((previous) => !previous);
+                  return;
+                }
+
+                if (
+                  (item.page === "connections" ||
+                    item.page === "borrowed") &&
+                  authStatus !== "user"
+                ) {
+                  openAuth("login");
+                  return;
+                }
+
+                if (item.page === "borrowed") {
+                  openOldKhata();
+                  return;
+                }
+
+                navigateTo(item.page);
+              }}
+            >
+              <span className="bottom-nav-icon">{item.icon}</span>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     );
   }
 
@@ -1458,6 +1606,7 @@ Return the same required JSON structure.
           <span>
             {isBorrowed ? "Total amount you owe" : "Total amount owed to you"}
           </span>
+
           <strong>₹{formatMoney(total / 100)}</strong>
           <small>Confirmed outstanding balance</small>
         </div>
@@ -1489,9 +1638,11 @@ Return the same required JSON structure.
                     <article className="connection-card" key={debt.id}>
                       <div className="connection-person">
                         <strong>{debt.otherUser}</strong>
+
                         <span>
                           ₹{formatMoney(debt.principalPaise / 100)}
                         </span>
+
                         <small>
                           {isIncoming
                             ? "Aapki confirmation ka intezaar"
@@ -1543,7 +1694,9 @@ Return the same required JSON structure.
                   </div>
 
                   <h2>
-                    {isBorrowed ? "Koi udhaar nahi liya" : "Koi udhaar nahi diya"}
+                    {isBorrowed
+                      ? "Koi udhaar nahi liya"
+                      : "Koi udhaar nahi diya"}
                   </h2>
 
                   <p>
@@ -1556,7 +1709,7 @@ Return the same required JSON structure.
                     type="button"
                     onClick={() => navigateTo("assistant")}
                   >
-                    🎙️ Voice Assistant kholein
+                    Voice Assistant kholein
                   </button>
                 </div>
               ) : (
@@ -1605,6 +1758,7 @@ Return the same required JSON structure.
                                   ? `Maine ${debt.otherUser} ko payment ki`
                                   : `${debt.otherUser} ne mujhe payment ki`
                               );
+
                               setCommandResult(null);
                               setSelectedDebtId(debt.id);
                               navigateTo("assistant");
@@ -1631,11 +1785,13 @@ Return the same required JSON structure.
                                   <strong>
                                     ₹{formatMoney(repayment.amountPaise / 100)}
                                   </strong>
+
                                   <span>
                                     {repayment.payerEmail ||
                                       repayment.payerSide ||
                                       "Repayment"}
                                   </span>
+
                                   <small>
                                     {repayment.status} · {formatDate(repayment.createdAt)}
                                   </small>
@@ -1693,7 +1849,7 @@ Return the same required JSON structure.
           type="button"
           onClick={() => navigateTo("assistant")}
         >
-          🎙️ Naya udhaar / repayment
+          Naya udhaar / repayment
         </button>
 
         <button
@@ -1722,6 +1878,7 @@ Return the same required JSON structure.
           </button>
 
           <h1>Connections</h1>
+
           <p>
             Doosre Dukaan AI users se connect karein.
             Dono taraf acceptance ke baad connection active hoga.
@@ -1730,6 +1887,7 @@ Return the same required JSON structure.
 
         <section className="connection-invite-card">
           <div className="popup-heading">Connect with a user</div>
+
           <p className="understanding-text">
             Jis user se connect karna hai, uska registered email enter karein.
           </p>
@@ -1991,6 +2149,7 @@ Return the same required JSON structure.
                       <strong>
                         {isCredit ? "Naya udhaar" : "Payment received"}
                       </strong>
+
                       <span>{formatDate(transaction.createdAt)}</span>
 
                       {transaction.originalCommand && (
@@ -2022,14 +2181,6 @@ Return the same required JSON structure.
     const operation = commandResult?.operation;
     const isDebtCommand = operation === "create_debt";
     const isRepaymentCommand = operation === "record_repayment";
-
-    const needsConnectionChoice =
-      isDebtCommand &&
-      acceptedConnections.length > 0 &&
-      matchedConnections.length !== 1;
-
-    const needsDebtChoice =
-      isRepaymentCommand && matchingDebts.length > 1;
 
     return (
       <section className="assistant-main">
@@ -2113,7 +2264,9 @@ Return the same required JSON structure.
               </div>
 
               <strong>
-                {correctionText ? "Correction sun raha hoon" : "Aapki baat sun raha hoon"}
+                {correctionText
+                  ? "Correction sun raha hoon"
+                  : "Aapki baat sun raha hoon"}
               </strong>
 
               <p>{correctionText || commandText || "Boliye..."}</p>
@@ -2210,6 +2363,7 @@ Return the same required JSON structure.
                           }
                         >
                           <option value="">Select connected user</option>
+
                           {acceptedConnections.map((connection) => (
                             <option value={connection.id} key={connection.id}>
                               {connection.otherUser}
@@ -2248,6 +2402,7 @@ Return the same required JSON structure.
                           }
                         >
                           <option value="">Select specific udhaar</option>
+
                           {matchingDebts.map((debt) => (
                             <option value={debt.id} key={debt.id}>
                               {debt.otherUser} · ₹
@@ -2277,10 +2432,8 @@ Return the same required JSON structure.
                         onClick={handleConfirm}
                         disabled={
                           isProcessing ||
-                          (isDebtCommand &&
-                            acceptedConnections.length === 0) ||
-                          (isRepaymentCommand &&
-                            matchingDebts.length === 0)
+                          (isDebtCommand && acceptedConnections.length === 0) ||
+                          (isRepaymentCommand && matchingDebts.length === 0)
                         }
                       >
                         ✓ Haan, confirm karo
@@ -2435,9 +2588,18 @@ Return the same required JSON structure.
       {view === "home" && <HomePage />}
       {view === "borrowed" && <DebtPage type="borrowed" />}
       {view === "lent" && <DebtPage type="lent" />}
-      {view === "connections" && authStatus === "user" && <ConnectionsPage />}
-      {view === "customers" && authStatus === "user" && <CustomersPage />}
+
+      {view === "connections" && authStatus === "user" && (
+        <ConnectionsPage />
+      )}
+
+      {view === "customers" && authStatus === "user" && (
+        <CustomersPage />
+      )}
+
       {view === "assistant" && <AssistantPage />}
+
+      <BottomNavigation />
     </main>
   );
 }
